@@ -32,6 +32,8 @@ export interface User {
   is_first_login: boolean;
   joined_at: string;
   status: 'active' | 'inactive';
+  profile_image_url?: string;
+  nid_image_url?: string;
 }
 
 export interface Building {

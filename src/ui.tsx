@@ -123,6 +123,15 @@ export function Avatar({ user, size = 'md' }: { user: User; size?: 'sm' | 'md' |
     md: 'h-10 w-10 text-sm',
     lg: 'h-14 w-14 text-base',
   };
+  if (user.profile_image_url) {
+    return (
+      <img
+        src={user.profile_image_url}
+        alt={user.name}
+        className={`shrink-0 rounded-full object-cover shadow-sm ${sizes[size]}`}
+      />
+    );
+  }
   return (
     <div className={`flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${user.color} font-bold text-white shadow-sm ${sizes[size]}`}>
       {user.profile_initials}

@@ -170,3 +170,72 @@ export function buildInvoiceHTML(opts: {
     </div>
   `;
 }
+
+export function mockProfileAvatarUrl(name: string, initials: string, colorClass: string): string {
+  const colors: Record<string, string[]> = {
+    'from-violet-400 to-fuchsia-400': ['#a78bfa', '#f472b6'],
+    'from-cyan-400 to-sky-400': ['#22d3ee', '#38bdf8'],
+    'from-emerald-400 to-teal-400': ['#34d399', '#2dd4bf'],
+    'from-amber-400 to-orange-400': ['#fbbf24', '#fb923c'],
+    'from-rose-400 to-pink-400': ['#f87171', '#f472b6'],
+    'from-indigo-400 to-blue-400': ['#818cf8', '#60a5fa'],
+  };
+  const [c1, c2] = colors[colorClass] || ['#818cf8', '#60a5fa'];
+  
+  const svg = `
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">
+      <defs>
+        <linearGradient id="avatarGrad-${initials}-${name.replace(/\s+/g, '')}" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="${c1}"/>
+          <stop offset="100%" stop-color="${c2}"/>
+        </linearGradient>
+      </defs>
+      <circle cx="50" cy="50" r="50" fill="url(#avatarGrad-${initials}-${name.replace(/\s+/g, '')})"/>
+      <text x="50" y="58" font-family="system-ui, sans-serif" font-size="32" font-weight="bold" fill="#ffffff" text-anchor="middle">${initials}</text>
+    </svg>
+  `;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg.trim())}`;
+}
+
+export function mockNidCardUrl(name: string, nidNumber: string): string {
+  const svg = `
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 250" width="400" height="250">
+      <defs>
+        <linearGradient id="cardGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#0f172a"/>
+          <stop offset="100%" stop-color="#1e293b"/>
+        </linearGradient>
+      </defs>
+      <rect width="400" height="250" rx="15" fill="url(#cardGrad)" stroke="#334155" stroke-width="2"/>
+      
+      <!-- NID Card Header -->
+      <rect x="0" y="0" width="400" height="50" rx="15" fill="#020617"/>
+      <text x="20" y="32" font-family="system-ui, sans-serif" font-size="14" font-weight="bold" fill="#38bdf8">NATIONAL IDENTITY CARD</text>
+      <text x="380" y="32" font-family="system-ui, sans-serif" font-size="12" font-weight="bold" fill="#10b981" text-anchor="end">VERIFIED</text>
+      
+      <!-- Avatar Silhouette -->
+      <rect x="25" y="70" width="100" height="120" rx="10" fill="#334155"/>
+      <circle cx="75" cy="110" r="22" fill="#475569"/>
+      <path d="M45 170c0-15 12-25 30-25s30 10 30 25z" fill="#475569"/>
+      
+      <!-- Card Details -->
+      <text x="145" y="90" font-family="system-ui, sans-serif" font-size="11" fill="#64748b">Name</text>
+      <text x="145" y="108" font-family="system-ui, sans-serif" font-size="13" font-weight="bold" fill="#f8fafc">${name}</text>
+      
+      <text x="145" y="140" font-family="system-ui, sans-serif" font-size="11" fill="#64748b">NID No</text>
+      <text x="145" y="158" font-family="system-ui, sans-serif" font-size="14" font-weight="bold" fill="#38bdf8" font-family="monospace">${nidNumber}</text>
+      
+      <text x="145" y="190" font-family="system-ui, sans-serif" font-size="11" fill="#64748b">Status</text>
+      <text x="145" y="208" font-family="system-ui, sans-serif" font-size="12" font-weight="bold" fill="#10b981">VERIFIED</text>
+      
+      <!-- Chip / Security Feature -->
+      <rect x="330" y="70" width="45" height="35" rx="5" fill="#e2e8f0" opacity="0.15"/>
+      <rect x="338" y="77" width="12" height="21" rx="2" fill="#e2e8f0" opacity="0.2"/>
+      <rect x="353" y="77" width="12" height="21" rx="2" fill="#e2e8f0" opacity="0.2"/>
+      
+      <!-- Decorative Lines -->
+      <path d="M20 225h360" stroke="#334155" stroke-width="1" stroke-dasharray="4 4"/>
+    </svg>
+  `;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg.trim())}`;
+}

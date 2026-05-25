@@ -6,6 +6,9 @@ import type {
   Notification,
   Payment,
 } from './types';
+import { neon, neonConfig } from '@neondatabase/serverless';
+
+neonConfig.disableWarningInBrowsers = true;
 
 const STORE_KEY = 'buildmatrix_state_v3';
 const AUTH_KEY = 'buildmatrix_session_v3';
@@ -211,6 +214,7 @@ export function createNotification(
   title: string,
   message: string,
   kind: Notification['kind'] = 'info',
+  link?: string,
 ): Notification {
   return {
     id: nextId(state.notifications),
@@ -220,6 +224,7 @@ export function createNotification(
     kind,
     read: false,
     created_at: new Date().toISOString(),
+    link,
   };
 }
 
@@ -241,3 +246,72 @@ export function createActivity(
 }
 
 export { receiptDataUrl };
+
+const NEON_DB_URL_KEY = 'buildmatrix_neon_db_url';
+
+export function getNeonDbUrl(): string | null {
+  return (
+    ((import.meta as any).env?.VITE_NEON_DATABASE_URL as string) ||
+    localStorage.getItem(NEON_DB_URL_KEY) ||
+    null
+  );
+}
+
+export function saveNeonDbUrl(url: string | null) {
+  if (url) {
+    localStorage.setItem(NEON_DB_URL_KEY, url);
+  } else {
+    localStorage.removeItem(NEON_DB_URL_KEY);
+  }
+}
+
+export async function fetchStateFromNeon(dbUrl: string): Promise<AppState | null> {
+  try {
+    const sql = neon(dbUrl);
+    // Ensure table exists
+    await sql`
+      CREATE TABLE IF NOT EXISTS buildmatrix_state (
+        key VARCHAR(50) PRIMARY KEY,
+        value JSONB NOT NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      );
+    `;
+    
+    // Fetch state
+    const result = await sql`
+      SELECT value FROM buildmatrix_state WHERE key = 'app_state'
+    `;
+    
+    if (result && result.length > 0) {
+      return result[0].value as AppState;
+    }
+    
+    // If empty database, insert seedState
+    const initialState = seedState();
+    await sql`
+      INSERT INTO buildmatrix_state (key, value, updated_at)
+      VALUES ('app_state', ${initialState as any}, CURRENT_TIMESTAMP)
+      ON CONFLICT (key) DO NOTHING
+    `;
+    return initialState;
+  } catch (err) {
+    console.error('Failed to fetch state from Neon:', err);
+    return null;
+  }
+}
+
+export async function saveStateToNeon(dbUrl: string, state: AppState): Promise<boolean> {
+  try {
+    const sql = neon(dbUrl);
+    await sql`
+      INSERT INTO buildmatrix_state (key, value, updated_at)
+      VALUES ('app_state', ${state as any}, CURRENT_TIMESTAMP)
+      ON CONFLICT (key) DO UPDATE
+      SET value = EXCLUDED.value, updated_at = CURRENT_TIMESTAMP
+    `;
+    return true;
+  } catch (err) {
+    console.error('Failed to save state to Neon:', err);
+    return false;
+  }
+}

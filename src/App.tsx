@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { AppState, Role, User } from './types';
-import { loadSession, loadState, resetState, saveSession, saveState, seedState } from './store';
+import { loadSession, loadState, resetState, saveSession, saveState, seedState, getNeonDbUrl, saveNeonDbUrl, fetchStateFromNeon, saveStateToNeon } from './store';
 import { createActions } from './actions';
 import { Avatar, Button, Card, Dropdown, DropdownItem, Input, Toast, useToasts } from './ui';
 import { Icon } from './icons';
@@ -20,41 +20,110 @@ const navByRole: Record<Role, Array<{ id: NavId; label: string; icon: string; gr
     { id: 'activity', label: 'Activity Log', icon: 'activity', group: 'Management' },
     { id: 'settings', label: 'Settings', icon: 'settings', group: 'System' },
   ],
-  manager: [
-    { id: 'overview', label: 'Dashboard', icon: 'dashboard', group: 'Main' },
-    { id: 'properties', label: 'Properties', icon: 'building', group: 'Main' },
-    { id: 'billing', label: 'Billing', icon: 'bill', group: 'Finance' },
-    { id: 'payments', label: 'Payments', icon: 'card', group: 'Finance' },
-    { id: 'support', label: 'Support', icon: 'ticket', group: 'Management' },
-  ],
-  collector: [
-    { id: 'overview', label: 'Dashboard', icon: 'dashboard', group: 'Main' },
-    { id: 'tenants', label: 'Tenants', icon: 'users', group: 'Main' },
-    { id: 'payments', label: 'Verify Payments', icon: 'card', group: 'Finance' },
-    { id: 'notices', label: 'Notices', icon: 'megaphone', group: 'Communication' },
-    { id: 'chat', label: 'Messages', icon: 'chat', group: 'Communication' },
-    { id: 'support', label: 'Support', icon: 'ticket', group: 'Management' },
-  ],
-  user: [
-    { id: 'home', label: 'My Home', icon: 'home', group: 'Main' },
-    { id: 'history', label: 'My Bills', icon: 'bill', group: 'Main' },
-    { id: 'chat', label: 'Messages', icon: 'chat', group: 'Main' },
-    { id: 'support', label: 'Support', icon: 'ticket', group: 'Main' },
-    { id: 'profile', label: 'Profile', icon: 'user', group: 'Account' },
-  ],
-};
+    manager: [
+      { id: 'overview', label: 'Dashboard', icon: 'dashboard', group: 'Main' },
+      { id: 'properties', label: 'Properties', icon: 'building', group: 'Main' },
+      { id: 'billing', label: 'Billing', icon: 'bill', group: 'Finance' },
+      { id: 'payments', label: 'Payments', icon: 'card', group: 'Finance' },
+      { id: 'people', label: 'People', icon: 'users', group: 'Management' },
+      { id: 'support', label: 'Support', icon: 'ticket', group: 'Management' },
+    ],
+    collector: [
+      { id: 'overview', label: 'Dashboard', icon: 'dashboard', group: 'Main' },
+      { id: 'tenants', label: 'Tenants', icon: 'users', group: 'Main' },
+      { id: 'payments', label: 'Verify Payments', icon: 'card', group: 'Finance' },
+      { id: 'people', label: 'People', icon: 'users', group: 'Management' },
+      { id: 'notices', label: 'Notices', icon: 'megaphone', group: 'Communication' },
+      { id: 'chat', label: 'Messages', icon: 'chat', group: 'Communication' },
+      { id: 'support', label: 'Support', icon: 'ticket', group: 'Management' },
+    ],
+    user: [
+      { id: 'home', label: 'My Home', icon: 'home', group: 'Main' },
+      { id: 'history', label: 'My Bills', icon: 'bill', group: 'Main' },
+      { id: 'chat', label: 'Messages', icon: 'chat', group: 'Main' },
+      { id: 'support', label: 'Support', icon: 'ticket', group: 'Main' },
+      { id: 'profile', label: 'Profile', icon: 'user', group: 'Account' },
+    ],
+  };
 
 export default function App() {
   const [state, setState] = useState<AppState>(() => loadState());
   const [sessionId, setSessionId] = useState<number | null>(() => loadSession());
   const { toasts, push, remove } = useToasts();
+  
+  const [dbLoading, setDbLoading] = useState(false);
+  const [dbConnected, setDbConnected] = useState<boolean | null>(null);
+  const hasSynced = useRef(false);
 
   const currentUser = useMemo(() => state.users.find((u) => u.id === sessionId) ?? null, [state.users, sessionId]);
 
-  useEffect(() => saveState(state), [state]);
+  // Sync state with Neon DB on mount if URL exists
+  useEffect(() => {
+    const syncDb = async () => {
+      const url = getNeonDbUrl();
+      if (!url) {
+        setDbConnected(null);
+        return;
+      }
+      setDbLoading(true);
+      const dbState = await fetchStateFromNeon(url);
+      if (dbState) {
+        setState(dbState);
+        setDbConnected(true);
+        if (!hasSynced.current) {
+          push('Synchronized with Neon Database', 'success');
+          hasSynced.current = true;
+        }
+      } else {
+        setDbConnected(false);
+        if (!hasSynced.current) {
+          push('Failed to connect to Neon Database. Using local copy.', 'error');
+          hasSynced.current = true;
+        }
+      }
+      setDbLoading(false);
+    };
+    syncDb();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Save changes locally and to Neon DB if connected
+  useEffect(() => {
+    saveState(state);
+    const url = getNeonDbUrl();
+    if (url && dbConnected) {
+      saveStateToNeon(url, state).then((success) => {
+        if (!success) {
+          setDbConnected(false);
+        }
+      });
+    }
+  }, [state, dbConnected]);
+
   useEffect(() => saveSession(sessionId), [sessionId]);
 
   const actions = useMemo(() => createActions(setState, currentUser, push), [currentUser, push]);
+
+  const handleDbUrlChange = async (url: string | null) => {
+    saveNeonDbUrl(url);
+    if (!url) {
+      setDbConnected(null);
+      setState(loadState());
+      push('Disconnected from database. Switched to local storage.', 'info');
+      return;
+    }
+    setDbLoading(true);
+    const dbState = await fetchStateFromNeon(url);
+    if (dbState) {
+      setState(dbState);
+      setDbConnected(true);
+      push('Successfully connected and synced with Neon Database', 'success');
+    } else {
+      setDbConnected(false);
+      push('Failed to connect to the provided Neon Database URL', 'error');
+    }
+    setDbLoading(false);
+  };
 
   const handleLogin = (identifier: string, password: string) => {
     const q = identifier.trim().toLowerCase();
@@ -86,7 +155,17 @@ export default function App() {
       <BackgroundEffects />
       <div className="relative z-10 min-h-screen">
         {currentUser ? (
-          <Workspace state={state} user={currentUser} actions={actions} onLogout={handleLogout} onReset={handleResetDemo} push={push} />
+          <Workspace
+            state={state}
+            user={currentUser}
+            actions={actions}
+            onLogout={handleLogout}
+            onReset={handleResetDemo}
+            push={push}
+            dbConnected={dbConnected}
+            dbLoading={dbLoading}
+            onDbUrlChange={handleDbUrlChange}
+          />
         ) : (
           <LoginScreen onLogin={handleLogin} onReset={handleResetDemo} />
         )}
@@ -109,7 +188,27 @@ function BackgroundEffects() {
   );
 }
 
-function Workspace({ state, user, actions, onLogout, onReset, push }: { state: AppState; user: User; actions: ReturnType<typeof createActions>; onLogout: () => void; onReset: () => void; push: (m: string, k?: 'success' | 'error' | 'info' | 'warning') => void }) {
+function Workspace({
+  state,
+  user,
+  actions,
+  onLogout,
+  onReset,
+  push,
+  dbConnected,
+  dbLoading,
+  onDbUrlChange,
+}: {
+  state: AppState;
+  user: User;
+  actions: ReturnType<typeof createActions>;
+  onLogout: () => void;
+  onReset: () => void;
+  push: (m: string, k?: 'success' | 'error' | 'info' | 'warning') => void;
+  dbConnected: boolean | null;
+  dbLoading: boolean;
+  onDbUrlChange: (url: string | null) => Promise<void>;
+}) {
   const nav = navByRole[user.role];
   const [active, setActive] = useState<NavId>(nav[0].id);
   const [search, setSearch] = useState('');
@@ -134,7 +233,15 @@ function Workspace({ state, user, actions, onLogout, onReset, push }: { state: A
       case 'history':
         return user.role === 'user' ? <TenantBillsHistory {...props} /> : <BillingPage {...props} />;
       case 'profile': return <ProfilePage {...props} />;
-      case 'settings': return <SettingsPage {...props} />;
+      case 'settings':
+        return (
+          <SettingsPage
+            {...props}
+            dbConnected={dbConnected}
+            dbLoading={dbLoading}
+            onDbUrlChange={onDbUrlChange}
+          />
+        );
       case 'activity': return <ActivityPage {...props} />;
       case 'tenants': return <CollectorTenantsPage {...props} />;
       case 'notices': return <NoticesPage {...props} />;
@@ -219,7 +326,21 @@ function Workspace({ state, user, actions, onLogout, onReset, push }: { state: A
               {search && <GlobalSearch query={search} state={state} onNavigate={(target) => { setActive(target); setSearch(''); }} />}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 ml-auto">
+              {/* Neon Database Status Badge */}
+              <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full border border-white/[0.06] bg-white/[0.02] text-xs">
+                <span className={`h-1.5 w-1.5 rounded-full ${
+                  dbLoading ? 'bg-amber-400 animate-pulse' :
+                  dbConnected === true ? 'bg-emerald-400' :
+                  dbConnected === false ? 'bg-rose-400' : 'bg-slate-400'
+                }`} />
+                <span className="text-[11px] font-medium text-slate-300">
+                  {dbLoading ? 'Syncing...' :
+                   dbConnected === true ? 'Neon Connected' :
+                   dbConnected === false ? 'Sync Failed' : 'Local Storage'}
+                </span>
+              </div>
+
               <Dropdown
                 trigger={
                   <button className="relative rounded-lg p-2 text-slate-400 hover:bg-white/[0.05] hover:text-white">
@@ -240,7 +361,17 @@ function Workspace({ state, user, actions, onLogout, onReset, push }: { state: A
                     </div>
                     <div className="max-h-96 overflow-y-auto">
                       {state.notifications.filter((n) => n.user_id === user.id).slice(0, 10).map((n) => (
-                        <div key={n.id} className={`rounded-lg px-2 py-2 ${n.read ? 'opacity-60' : ''}`}>
+                        <button
+                          key={n.id}
+                          onClick={() => {
+                            actions.markNotificationRead(n.id);
+                            if (n.link) {
+                              setActive(n.link as NavId);
+                            }
+                            close();
+                          }}
+                          className={`w-full text-left block rounded-lg px-2 py-2 transition-colors hover:bg-white/[0.04] ${n.read ? 'opacity-60' : ''}`}
+                        >
                           <div className="flex items-start gap-2">
                             <div className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${n.kind === 'error' ? 'bg-rose-400' : n.kind === 'warning' ? 'bg-amber-400' : n.kind === 'success' ? 'bg-emerald-400' : 'bg-blue-400'}`} />
                             <div className="min-w-0 flex-1">
@@ -249,7 +380,7 @@ function Workspace({ state, user, actions, onLogout, onReset, push }: { state: A
                               <p className="mt-0.5 text-xs text-slate-600">{timeAgo(n.created_at)}</p>
                             </div>
                           </div>
-                        </div>
+                        </button>
                       ))}
                       {state.notifications.filter((n) => n.user_id === user.id).length === 0 && (
                         <p className="px-3 py-6 text-center text-sm text-slate-500">No notifications</p>
@@ -408,7 +539,7 @@ function LoginScreen({ onLogin, onReset }: { onLogin: (email: string, password: 
     <main className="mx-auto flex min-h-screen w-full max-w-7xl items-center px-4 py-10 sm:px-6">
       <section className="grid w-full gap-10 lg:grid-cols-[1.1fr_1fr] lg:items-center">
         {/* Hero */}
-        <div className="page-in space-y-8">
+        <div className="page-in hidden lg:block lg:space-y-8">
           <BrandLogo />
           <div className="space-y-4">
             <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.06] bg-white/[0.03] px-3 py-1 text-xs font-medium text-slate-300">
@@ -445,6 +576,9 @@ function LoginScreen({ onLogin, onReset }: { onLogin: (email: string, password: 
 
         {/* Login form */}
         <div className="page-in mx-auto w-full max-w-md" style={{ animationDelay: '120ms' }}>
+          <div className="lg:hidden flex justify-center mb-8">
+            <BrandLogo />
+          </div>
           <Card className="p-6 sm:p-8">
             <div className="mb-6">
               <h2 className="text-xl font-bold text-white">Sign in to BuildMatrix</h2>

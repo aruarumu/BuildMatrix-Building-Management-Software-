@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AppState, Bill, ChatMessage, HelpToken, Notice, Payment, TicketPriority, TicketStatus, User } from './types';
+import { getNeonDbUrl } from './store';
 import { Avatar, Badge, BarChart, Button, Card, CardHeader, DonutChart, Dropdown, EmptyState, Field, Input, MetricCard, Modal, Select, StatusBadge, Tabs, Textarea, useDebounced } from './ui';
 import { Icon } from './icons';
-import { buildInvoiceHTML, downloadCSV, formatDate, formatDateTime, formatMoney, printInvoice, statusTone, timeAgo, priorityTone } from './utils';
+import { buildInvoiceHTML, downloadCSV, formatDate, formatDateTime, formatMoney, printInvoice, statusTone, timeAgo, priorityTone, mockNidCardUrl, mockProfileAvatarUrl } from './utils';
 
 interface PageProps {
   state: AppState;
@@ -932,10 +933,13 @@ function PaymentDetail({ payment, state }: { payment: Payment; state: AppState }
 /* ============================================
    PEOPLE PAGE
    ============================================ */
-export function PeoplePage({ state, actions }: PageProps) {
+export function PeoplePage({ state, user, actions, push }: PageProps) {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | 'admin' | 'manager' | 'collector' | 'user'>('all');
   const [showAdd, setShowAdd] = useState(false);
+  const [selectedUser, setSelectedUser] = useState<User | null>(null);
+  const [profileImage, setProfileImage] = useState('');
+  const [nidImage, setNidImage] = useState('');
   const debouncedSearch = useDebounced(search, 200);
 
   const filtered = useMemo(() => {
@@ -976,29 +980,31 @@ export function PeoplePage({ state, actions }: PageProps) {
           const room = state.rooms.find((r) => r.current_tenant_id === u.id);
           const unpaidBills = state.bills.filter((b) => b.user_id === u.id && b.status !== 'paid').length;
           return (
-            <Card key={u.id} className="p-5">
-              <div className="flex items-start justify-between">
-                <div className="flex items-center gap-3">
-                  <Avatar user={u} size="lg" />
-                  <div>
-                    <p className="font-semibold text-white">{u.name}</p>
-                    <p className="text-xs text-slate-500">{u.email}</p>
+            <div key={u.id} onClick={() => setSelectedUser(u)}>
+              <Card className="group cursor-pointer transition-all hover:border-indigo-400/30 hover:bg-white/[0.02] p-5">
+                <div className="flex items-start justify-between">
+                  <div className="flex items-center gap-3">
+                    <Avatar user={u} size="lg" />
+                    <div>
+                      <p className="font-semibold text-white">{u.name}</p>
+                      <p className="text-xs text-slate-500">{u.email}</p>
+                    </div>
                   </div>
+                  <Badge tone={u.role === 'admin' ? 'danger' : u.role === 'manager' ? 'info' : u.role === 'collector' ? 'warning' : 'violet'}>{u.role}</Badge>
                 </div>
-                <Badge tone={u.role === 'admin' ? 'danger' : u.role === 'manager' ? 'info' : u.role === 'collector' ? 'warning' : 'violet'}>{u.role}</Badge>
-              </div>
-              <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
-                {u.phone && <div><p className="text-slate-500">Phone</p><p className="font-medium text-slate-300">{u.phone}</p></div>}
-                {u.nid_number && <div><p className="text-slate-500">NID</p><p className="font-medium text-slate-300">{u.nid_number}</p></div>}
-                {room && <div><p className="text-slate-500">Room</p><p className="font-medium text-slate-300">{room.room_number}</p></div>}
-                {u.role === 'user' && unpaidBills > 0 && <div><p className="text-slate-500">Unpaid</p><p className="font-medium text-rose-300">{unpaidBills} bills</p></div>}
-              </div>
-            </Card>
+                <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
+                  {u.phone && <div><p className="text-slate-500">Phone</p><p className="font-medium text-slate-300">{u.phone}</p></div>}
+                  {u.nid_number && <div><p className="text-slate-500">NID</p><p className="font-medium text-slate-300">{u.nid_number}</p></div>}
+                  {room && <div><p className="text-slate-500">Room</p><p className="font-medium text-slate-300">{room.room_number}</p></div>}
+                  {u.role === 'user' && unpaidBills > 0 && <div><p className="text-slate-500">Unpaid</p><p className="font-medium text-rose-300">{unpaidBills} bills</p></div>}
+                </div>
+              </Card>
+            </div>
           );
         })}
       </div>
 
-      <Modal open={showAdd} onClose={() => setShowAdd(false)} title="Add new user">
+      <Modal open={showAdd} onClose={() => { setShowAdd(false); setProfileImage(''); setNidImage(''); }} title="Add new user" size="lg">
         <form onSubmit={(e) => {
           e.preventDefault();
           const fd = new FormData(e.currentTarget);
@@ -1009,29 +1015,182 @@ export function PeoplePage({ state, actions }: PageProps) {
             nid: String(fd.get('nid')),
             role: fd.get('role') as User['role'],
             password: String(fd.get('password') || ''),
+            profile_image_url: profileImage || undefined,
+            nid_image_url: nidImage || undefined,
           });
           setShowAdd(false);
+          setProfileImage('');
+          setNidImage('');
         }} className="space-y-4">
-          <Field label="Full name"><Input name="name" required /></Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Email"><Input name="email" type="email" required /></Field>
-            <Field label="Phone (Used as User ID)"><Input name="phone" type="tel" placeholder="+880…" required /></Field>
+          <div className="grid gap-4 md:grid-cols-3">
+            <div className="md:col-span-2 space-y-4">
+              <Field label="Full name"><Input name="name" required /></Field>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Email"><Input name="email" type="email" required /></Field>
+                <Field label="Phone (Used as User ID)"><Input name="phone" type="tel" placeholder="+880…" required /></Field>
+              </div>
+              <Field label="Password"><Input name="password" type="text" placeholder="Set temporary password" /></Field>
+              <Field label="NID number"><Input name="nid" /></Field>
+              <Field label="Role">
+                <Select name="role" defaultValue="user">
+                  <option value="user">Tenant</option>
+                  <option value="collector">Collector</option>
+                  <option value="manager">Manager</option>
+                  <option value="admin">Admin</option>
+                </Select>
+              </Field>
+            </div>
+
+            <div className="flex flex-col gap-4">
+              <Field label="Profile Image">
+                <label className="flex h-28 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-white/10 bg-white/[0.02] p-2 text-center transition hover:border-indigo-400/30 hover:bg-indigo-500/5">
+                  <input type="file" accept="image/*" className="hidden" onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    const r = new FileReader();
+                    r.onload = () => setProfileImage(String(r.result));
+                    r.readAsDataURL(f);
+                  }} />
+                  {profileImage ? (
+                    <div className="relative group w-full h-full">
+                      <img src={profileImage} alt="Profile preview" className="w-full h-full object-cover rounded-lg" />
+                      <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition rounded-lg">
+                        <p className="text-[10px] text-white font-medium">Change Photo</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center p-2">
+                      <Icon name="user" className="mb-1 h-5 w-5 text-slate-500" />
+                      <p className="text-[10px] text-slate-400">Click to upload</p>
+                    </div>
+                  )}
+                </label>
+              </Field>
+
+              <Field label="NID Card Image">
+                <label className="flex h-36 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-white/10 bg-white/[0.02] p-2 text-center transition hover:border-indigo-400/30 hover:bg-indigo-500/5">
+                  <input type="file" accept="image/*" className="hidden" onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    const r = new FileReader();
+                    r.onload = () => setNidImage(String(r.result));
+                    r.readAsDataURL(f);
+                  }} />
+                  {nidImage ? (
+                    <div className="relative group w-full h-full">
+                      <img src={nidImage} alt="NID preview" className="w-full h-full object-contain rounded-lg" />
+                      <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition rounded-lg">
+                        <p className="text-[10px] text-white font-medium">Change Photo</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center p-2">
+                      <Icon name="card" className="mb-1 h-5 w-5 text-slate-500" />
+                      <p className="text-[10px] text-slate-400">Click to upload NID</p>
+                    </div>
+                  )}
+                </label>
+              </Field>
+            </div>
           </div>
-          <Field label="Password"><Input name="password" type="text" placeholder="Set temporary password" /></Field>
-          <Field label="NID number"><Input name="nid" /></Field>
-          <Field label="Role">
-            <Select name="role" defaultValue="user">
-              <option value="user">Tenant</option>
-              <option value="collector">Collector</option>
-              <option value="manager">Manager</option>
-              <option value="admin">Admin</option>
-            </Select>
-          </Field>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="ghost" onClick={() => setShowAdd(false)}>Cancel</Button>
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-white/5">
+            <Button type="button" variant="ghost" onClick={() => { setShowAdd(false); setProfileImage(''); setNidImage(''); }}>Cancel</Button>
             <Button type="submit">Create User</Button>
           </div>
         </form>
+      </Modal>
+
+      {/* User Detail Modal */}
+      <Modal open={!!selectedUser} onClose={() => setSelectedUser(null)} title="User Details" size="lg">
+        {selectedUser && (
+          <div className="space-y-6">
+            <div className="flex items-center gap-4 border-b border-white/5 pb-4">
+              <Avatar user={selectedUser} size="lg" />
+              <div>
+                <h2 className="text-xl font-bold text-white">{selectedUser.name}</h2>
+                <p className="text-sm text-slate-400">{selectedUser.email}</p>
+                <div className="mt-1 flex items-center gap-2">
+                  <Badge tone={selectedUser.role === 'admin' ? 'danger' : selectedUser.role === 'manager' ? 'info' : selectedUser.role === 'collector' ? 'warning' : 'violet'}>
+                    {selectedUser.role}
+                  </Badge>
+                  <Badge tone={selectedUser.status === 'active' ? 'success' : 'default'}>{selectedUser.status}</Badge>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
+                <p className="text-xs uppercase tracking-wider text-slate-500">Phone</p>
+                <p className="mt-1 text-sm font-medium text-white">{selectedUser.phone ?? 'N/A'}</p>
+              </div>
+              <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
+                <p className="text-xs uppercase tracking-wider text-slate-500">NID Number</p>
+                <p className="mt-1 text-sm font-medium text-white">{selectedUser.nid_number ?? 'N/A'}</p>
+              </div>
+              <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
+                <p className="text-xs uppercase tracking-wider text-slate-500">Joined Date</p>
+                <p className="mt-1 text-sm font-medium text-white">{formatDate(selectedUser.joined_at)}</p>
+              </div>
+              <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3 flex items-center justify-between">
+                <div>
+                  <p className="text-xs uppercase tracking-wider text-slate-500">Login Password (Temp)</p>
+                  <p className="mt-1 text-sm font-mono font-bold text-indigo-300">{selectedUser.password}</p>
+                </div>
+                <Button variant="secondary" size="sm" onClick={() => {
+                  navigator.clipboard.writeText(selectedUser.password);
+                  push('Password copied to clipboard', 'success');
+                }} className="flex items-center gap-1.5 px-3">
+                  <Icon name="copy" className="h-3.5 w-3.5" />
+                  Copy
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2 border-t border-white/5 pt-4">
+              <div>
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Profile Photo</p>
+                <div className="rounded-xl border border-white/10 bg-white/[0.02] p-2 flex items-center justify-center h-48">
+                  <img
+                    src={selectedUser.profile_image_url || mockProfileAvatarUrl(selectedUser.name, selectedUser.profile_initials, selectedUser.color)}
+                    alt="Profile"
+                    className="max-h-full max-w-full rounded-lg object-contain"
+                  />
+                </div>
+              </div>
+              <div>
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">NID Card Image</p>
+                <div className="rounded-xl border border-white/10 bg-white/[0.02] p-2 flex items-center justify-center h-48">
+                  <img
+                    src={selectedUser.nid_image_url || mockNidCardUrl(selectedUser.name, selectedUser.nid_number || 'NID-PENDING')}
+                    alt="NID Card"
+                    className="max-h-full max-w-full rounded-lg object-contain"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-between items-center pt-2 border-t border-white/5">
+              {selectedUser.id !== user.id ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm(`Are you sure you want to delete ${selectedUser.name}?`)) {
+                      actions.deleteUser(selectedUser.id);
+                      setSelectedUser(null);
+                    }
+                  }}
+                  className="rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 hover:text-rose-300 border border-rose-500/20 px-4 py-2 text-xs font-semibold transition"
+                >
+                  Delete User
+                </button>
+              ) : (
+                <div />
+              )}
+              <Button onClick={() => setSelectedUser(null)}>Close</Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );
@@ -1516,11 +1675,37 @@ export function ActivityPage({ state }: PageProps) {
 /* ============================================
    SETTINGS PAGE
    ============================================ */
-export function SettingsPage({ state, actions }: PageProps) {
+export function SettingsPage({
+  state,
+  actions,
+  push,
+  dbConnected,
+  dbLoading,
+  onDbUrlChange,
+}: PageProps & {
+  dbConnected: boolean | null;
+  dbLoading: boolean;
+  onDbUrlChange: (url: string | null) => Promise<void>;
+}) {
   const [settings, setSettings] = useState(state.settings);
+  const [dbUrl, setDbUrl] = useState(() => getNeonDbUrl() || '');
+  const [showDbUrl, setShowDbUrl] = useState(false);
 
   const save = () => {
     actions.updateSettings(settings);
+  };
+
+  const handleConnectDb = async () => {
+    if (!dbUrl.trim()) {
+      push('Please enter a valid connection string', 'warning');
+      return;
+    }
+    await onDbUrlChange(dbUrl.trim());
+  };
+
+  const handleDisconnectDb = async () => {
+    setDbUrl('');
+    await onDbUrlChange(null);
   };
 
   return (
@@ -1549,6 +1734,82 @@ export function SettingsPage({ state, actions }: PageProps) {
               />
             </Field>
           ))}
+        </div>
+      </Card>
+
+      {/* Database Sync Settings Card */}
+      <Card className="lg:col-span-3">
+        <CardHeader title="Database Sync (Neon Postgres)" />
+        <div className="space-y-4 p-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-white/[0.06] bg-white/[0.02] p-4">
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-white">Connection Status</p>
+              <p className="text-xs text-slate-400 font-medium">
+                {dbConnected === true 
+                  ? 'Your data is securely synchronized with your online Neon Database.' 
+                  : dbConnected === false 
+                  ? 'Failed to connect to the database. Reverting to offline local storage mode.' 
+                  : 'Currently storing all data locally in this browser.'}
+              </p>
+            </div>
+            
+            <div className="flex items-center gap-2">
+              <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium border ${
+                dbLoading 
+                  ? 'bg-amber-500/10 text-amber-300 border-amber-500/20' 
+                  : dbConnected === true 
+                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20' 
+                  : dbConnected === false 
+                  ? 'bg-rose-500/10 text-rose-300 border-rose-500/20' 
+                  : 'bg-slate-500/10 text-slate-300 border-slate-500/20'
+              }`}>
+                <span className={`h-1.5 w-1.5 rounded-full ${
+                  dbLoading ? 'bg-amber-400 animate-pulse' :
+                  dbConnected === true ? 'bg-emerald-400' :
+                  dbConnected === false ? 'bg-rose-400' : 'bg-slate-400'
+                }`} />
+                {dbLoading ? 'Syncing...' :
+                 dbConnected === true ? 'Connected' :
+                 dbConnected === false ? 'Connection Failed' : 'Using Local Storage'}
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-xs font-medium text-slate-300">Neon Postgres Connection String</label>
+            <div className="flex gap-2">
+              <div className="relative flex-1">
+                <Input
+                  type={showDbUrl ? 'text' : 'password'}
+                  value={dbUrl}
+                  onChange={(e) => setDbUrl(e.target.value)}
+                  placeholder="postgres://user:password@host/dbname?sslmode=require"
+                  className="pr-10"
+                  disabled={dbLoading}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowDbUrl(!showDbUrl)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+                >
+                  <Icon name={showDbUrl ? 'eyeOff' : 'eye'} className="h-4 w-4" />
+                </button>
+              </div>
+              
+              {dbConnected === true ? (
+                <Button variant="danger" onClick={handleDisconnectDb} disabled={dbLoading}>
+                  Disconnect
+                </Button>
+              ) : (
+                <Button onClick={handleConnectDb} disabled={dbLoading || !dbUrl.trim()}>
+                  {dbLoading ? 'Connecting...' : 'Connect'}
+                </Button>
+              )}
+            </div>
+            <p className="text-[10px] text-slate-500 leading-normal">
+              Enter your connection string from neon.tech. Example: <code className="text-slate-400">postgres://alex:pwd@ep-cool-darkness-1234.us-east-2.aws.neon.tech/neondb?sslmode=require</code>
+            </p>
+          </div>
         </div>
       </Card>
 
@@ -1588,6 +1849,64 @@ export function ProfilePage({ state, user, actions, push }: PageProps) {
             <ProfileField label="Joined" value={formatDate(user.joined_at)} />
             {room && <ProfileField label="Room" value={room.room_number} />}
             {building && <ProfileField label="Building" value={building.name} />}
+          </div>
+
+          {/* Profile & NID upload/display section */}
+          <div className="mt-6 border-t border-white/5 pt-6">
+            <h3 className="mb-4 text-sm font-semibold text-white">Identity Photo & Documents</h3>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-slate-400">Profile Photo</p>
+                <label className="flex h-36 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-white/10 bg-white/[0.02] p-2 text-center transition hover:border-indigo-400/30 hover:bg-indigo-500/5">
+                  <input type="file" accept="image/*" className="hidden" onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    const r = new FileReader();
+                    r.onload = () => actions.updateProfileImages(user.id, String(r.result), undefined);
+                    r.readAsDataURL(f);
+                  }} />
+                  {user.profile_image_url ? (
+                    <div className="relative group w-full h-full">
+                      <img src={user.profile_image_url} alt="Profile" className="w-full h-full object-cover rounded-lg" />
+                      <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition rounded-lg">
+                        <p className="text-xs text-white font-medium">Update Photo</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center p-4">
+                      <Icon name="user" className="mb-1 h-6 w-6 text-slate-500" />
+                      <p className="text-xs text-slate-400">Click to upload photo</p>
+                    </div>
+                  )}
+                </label>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-slate-400">NID Card Image</p>
+                <label className="flex h-36 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-white/10 bg-white/[0.02] p-2 text-center transition hover:border-indigo-400/30 hover:bg-indigo-500/5">
+                  <input type="file" accept="image/*" className="hidden" onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    const r = new FileReader();
+                    r.onload = () => actions.updateProfileImages(user.id, undefined, String(r.result));
+                    r.readAsDataURL(f);
+                  }} />
+                  {user.nid_image_url ? (
+                    <div className="relative group w-full h-full">
+                      <img src={user.nid_image_url} alt="NID Card" className="w-full h-full object-contain rounded-lg" />
+                      <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition rounded-lg">
+                        <p className="text-xs text-white font-medium">Update NID Image</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center p-4">
+                      <Icon name="card" className="mb-1 h-6 w-6 text-slate-500" />
+                      <p className="text-xs text-slate-400">Click to upload NID</p>
+                    </div>
+                  )}
+                </label>
+              </div>
+            </div>
           </div>
         </div>
       </Card>
@@ -1856,6 +2175,29 @@ function TenantDetailView({ tenant, state }: { tenant: User; state: AppState }) 
             </div>
           ))}
           {payments.length === 0 && <p className="py-4 text-center text-xs text-slate-500">No payments found</p>}
+        </div>
+      </div>
+      {/* NID & Profile Images display */}
+      <div className="grid gap-4 sm:grid-cols-2 border-t border-white/5 pt-4">
+        <div>
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Profile Photo</p>
+          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-2 flex items-center justify-center h-48">
+            <img
+              src={tenant.profile_image_url || mockProfileAvatarUrl(tenant.name, tenant.profile_initials, tenant.color)}
+              alt="Profile"
+              className="max-h-full max-w-full rounded-lg object-contain"
+            />
+          </div>
+        </div>
+        <div>
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">NID Card Image</p>
+          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-2 flex items-center justify-center h-48">
+            <img
+              src={tenant.nid_image_url || mockNidCardUrl(tenant.name, tenant.nid_number || 'NID-PENDING')}
+              alt="NID Card"
+              className="max-h-full max-w-full rounded-lg object-contain"
+            />
+          </div>
         </div>
       </div>
     </div>

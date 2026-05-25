@@ -52,7 +52,7 @@ export function createActions(setStore: Setter, currentUser: User | null, push: 
       push('Room assignment updated');
     },
 
-    addUser({ name, email, phone, nid, role, password }: { name: string; email: string; phone?: string; nid?: string; role: User['role']; password?: string }) {
+    addUser({ name, email, phone, nid, role, password, profile_image_url, nid_image_url }: { name: string; email: string; phone?: string; nid?: string; role: User['role']; password?: string; profile_image_url?: string; nid_image_url?: string }) {
       setStore((prev) => {
         if (prev.users.some((u) => u.email.toLowerCase() === email.toLowerCase())) {
           push('Email already exists', 'error');
@@ -77,11 +77,30 @@ export function createActions(setStore: Setter, currentUser: User | null, push: 
           is_first_login: true,
           joined_at: new Date().toISOString(),
           status: 'active',
+          profile_image_url,
+          nid_image_url,
         };
         const activity = createActivity(prev, currentUser?.id ?? 0, 'tenant_added', `added ${role} "${name}"`);
         return { ...prev, users: [...prev.users, newUser], activities: [activity, ...prev.activities] };
       });
       push(`User "${name}" created successfully`);
+    },
+
+    deleteUser(userId: number) {
+      setStore((prev) => {
+        const userToDelete = prev.users.find((u) => u.id === userId);
+        if (!userToDelete) return prev;
+        const updatedUsers = prev.users.filter((u) => u.id !== userId);
+        const updatedRooms = prev.rooms.map((r) => r.current_tenant_id === userId ? { ...r, current_tenant_id: null, tenant_since: null } : r);
+        const activity = createActivity(prev, currentUser?.id ?? 0, 'tenant_added', `deleted ${userToDelete.role} "${userToDelete.name}"`);
+        return {
+          ...prev,
+          users: updatedUsers,
+          rooms: updatedRooms,
+          activities: [activity, ...prev.activities],
+        };
+      });
+      push('User deleted successfully');
     },
 
     generateBill(opts: {
@@ -132,7 +151,7 @@ export function createActions(setStore: Setter, currentUser: User | null, push: 
         created = newBill;
         const tenant = prev.users.find((u) => u.id === room.current_tenant_id);
         const activity = createActivity(prev, currentUser?.id ?? 0, 'bill_created', `created bill for ${tenant?.name} (${opts.month})`);
-        const notif = createNotification(prev, room.current_tenant_id, 'New bill generated', `Your bill for ${opts.month} is ready: BDT ${total.toLocaleString()}`, 'info');
+        const notif = createNotification(prev, room.current_tenant_id, 'New bill generated', `Your bill for ${opts.month} is ready: BDT ${total.toLocaleString()}`, 'info', 'history');
         return {
           ...prev,
           bills: [newBill, ...prev.bills],
@@ -173,7 +192,7 @@ export function createActions(setStore: Setter, currentUser: User | null, push: 
         // Notify all admins/managers
         const notifs = prev.users
           .filter((u) => u.role === 'admin' || u.role === 'manager')
-          .map((u) => createNotification(prev, u.id, 'New payment submitted', `${currentUser.name} submitted BDT ${bill.total_amount.toLocaleString()} for ${bill.billing_month}`, 'info'));
+          .map((u) => createNotification(prev, u.id, 'New payment submitted', `${currentUser.name} submitted BDT ${bill.total_amount.toLocaleString()} for ${bill.billing_month}`, 'info', 'payments'));
         return {
           ...prev,
           payments: [newPayment, ...prev.payments],
@@ -198,6 +217,7 @@ export function createActions(setStore: Setter, currentUser: User | null, push: 
           status === 'approved' ? 'Payment approved ✓' : 'Payment rejected',
           status === 'approved' ? `Your payment of BDT ${payment.amount_paid.toLocaleString()} has been verified` : `Your payment was rejected: ${reason ?? 'Please contact your manager'}`,
           status === 'approved' ? 'success' : 'error',
+          'history',
         );
         return {
           ...prev,
@@ -223,7 +243,7 @@ export function createActions(setStore: Setter, currentUser: User | null, push: 
         const activity = createActivity(prev, opts.user_id, 'ticket_created', `created ticket "${opts.title}"`);
         const notifs = prev.users
           .filter((u) => u.role === 'admin' || u.role === 'manager')
-          .map((u) => createNotification(prev, u.id, `New ${opts.priority} ticket`, `${tenant?.name}: ${opts.title}`, opts.priority === 'urgent' ? 'error' : 'warning'));
+          .map((u) => createNotification(prev, u.id, `New ${opts.priority} ticket`, `${tenant?.name}: ${opts.title}`, opts.priority === 'urgent' ? 'error' : 'warning', 'support'));
         return {
           ...prev,
           helpTokens: [newTicket, ...prev.helpTokens],
@@ -239,7 +259,7 @@ export function createActions(setStore: Setter, currentUser: User | null, push: 
         const ticket = prev.helpTokens.find((t) => t.id === ticketId);
         if (!ticket) return prev;
         const activity = createActivity(prev, currentUser?.id ?? 0, 'ticket_updated', `updated ticket "${ticket.title}" → ${status}`);
-        const notif = createNotification(prev, ticket.user_id, 'Ticket updated', `Your ticket "${ticket.title}" is now ${status.replace('_', ' ')}`, 'info');
+        const notif = createNotification(prev, ticket.user_id, 'Ticket updated', `Your ticket "${ticket.title}" is now ${status.replace('_', ' ')}`, 'info', 'support');
         return {
           ...prev,
           helpTokens: prev.helpTokens.map((t) => (t.id === ticketId ? { ...t, status, resolved_at: status === 'resolved' ? new Date().toISOString() : t.resolved_at } : t)),
@@ -274,6 +294,23 @@ export function createActions(setStore: Setter, currentUser: User | null, push: 
       push('Password updated');
     },
 
+    updateProfileImages(userId: number, profile_image_url?: string, nid_image_url?: string) {
+      setStore((prev) => ({
+        ...prev,
+        users: prev.users.map((u) => {
+          if (u.id === userId) {
+            return {
+              ...u,
+              profile_image_url: profile_image_url !== undefined ? profile_image_url : u.profile_image_url,
+              nid_image_url: nid_image_url !== undefined ? nid_image_url : u.nid_image_url,
+            };
+          }
+          return u;
+        }),
+      }));
+      push('Profile images updated successfully');
+    },
+
     updateSettings(settings: AppSettings) {
       setStore((prev) => {
         const activity = createActivity(prev, currentUser?.id ?? 0, 'settings_updated', 'updated organization settings');
@@ -299,7 +336,7 @@ export function createActions(setStore: Setter, currentUser: User | null, push: 
           ? prev.users.filter((u) => opts.targetUserIds.includes(u.id))
           : prev.users.filter((u) => u.role === 'user');
         const notifs = targets.map((u) =>
-          createNotification(prev, u.id, `📢 ${opts.title}`, opts.message, opts.priority === 'urgent' ? 'error' : opts.priority === 'important' ? 'warning' : 'info'),
+          createNotification(prev, u.id, `📢 ${opts.title}`, opts.message, opts.priority === 'urgent' ? 'error' : opts.priority === 'important' ? 'warning' : 'info', 'home'),
         );
         const activity = createActivity(prev, currentUser.id, 'notice_sent', `sent notice "${opts.title}" to ${targets.length} tenant(s)`);
         return {
@@ -323,7 +360,7 @@ export function createActions(setStore: Setter, currentUser: User | null, push: 
           read: false,
           created_at: new Date().toISOString(),
         };
-        const notif = createNotification(prev, receiverId, 'New message', `${currentUser.name}: ${message.slice(0, 60)}${message.length > 60 ? '\u2026' : ''}`, 'info');
+        const notif = createNotification(prev, receiverId, 'New message', `${currentUser.name}: ${message.slice(0, 60)}${message.length > 60 ? '\u2026' : ''}`, 'info', 'chat');
         return {
           ...prev,
           chatMessages: [...prev.chatMessages, newMsg],
@@ -348,6 +385,13 @@ export function createActions(setStore: Setter, currentUser: User | null, push: 
       setStore((prev) => ({
         ...prev,
         notifications: prev.notifications.map((n) => (n.user_id === userId ? { ...n, read: true } : n)),
+      }));
+    },
+
+    markNotificationRead(notificationId: number) {
+      setStore((prev) => ({
+        ...prev,
+        notifications: prev.notifications.map((n) => (n.id === notificationId ? { ...n, read: true } : n)),
       }));
     },
   };
